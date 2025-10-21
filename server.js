@@ -1,96 +1,66 @@
-const express = require('express');
-const multer = require('multer');
-const fs = require('fs');
-const bcrypt = require('bcryptjs');
-const bodyParser = require('body-parser');
-const cookieParser = require('cookie-parser');
-const path = require('path');
+import express from "express";
+import bodyParser from "body-parser";
+import cookieParser from "cookie-parser";
+import fs from "fs";
+import bcrypt from "bcryptjs";
+import path from "path";
+import { fileURLToPath } from "url";
 
 const app = express();
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
+
+// For working with file paths
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // Middleware
-app.use(bodyParser.urlencoded({ extended: true }));
+app.use(bodyParser.json());
 app.use(cookieParser());
+app.use(express.static("sites"));
 
-// Serve frontend files
-app.use(express.static(path.join(__dirname, '../frontend'))); // updated path
+// Simple users data
+const usersFile = path.join(__dirname, "users.json");
 
-// Ensure sites folder exists
-const sitesDir = path.join(__dirname, 'sites');
-if (!fs.existsSync(sitesDir)) fs.mkdirSync(sitesDir);
+// 🧠 Signup route
+app.post("/signup", (req, res) => {
+  const { username, password } = req.body;
 
-// Ensure users.json exists
-const usersFile = path.join(__dirname, 'users.json');
-if (!fs.existsSync(usersFile)) fs.writeFileSync(usersFile, '{}');
+  if (!username || !password) {
+    return res.status(400).json({ message: "Missing username or password" });
+  }
 
-// Load & save users
-function loadUsers() {
-    return JSON.parse(fs.readFileSync(usersFile, 'utf8'));
-}
-function saveUsers(users) {
-    fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
-}
+  const users = JSON.parse(fs.readFileSync(usersFile, "utf8"));
+  if (users[username]) {
+    return res.status(400).json({ message: "User already exists" });
+  }
 
-// Simple auth middleware
-function auth(req, res, next) {
-    const users = loadUsers();
-    const username = req.cookies.username;
-    if (username && users[username]) {
-        req.user = username;
-        next();
-    } else {
-        res.redirect('/');
-    }
-}
+  const hashed = bcrypt.hashSync(password, 8);
+  users[username] = { password: hashed };
 
-// Signup endpoint
-app.post('/signup', (req, res) => {
-    const { username, password } = req.body;
-    const users = loadUsers();
-    if (users[username]) return res.status(400).send('Username already exists!');
-    const hash = bcrypt.hashSync(password, 10);
-    users[username] = { password: hash };
-    saveUsers(users);
-
-    // Create user folder
-    const userDir = path.join(sitesDir, username);
-    if (!fs.existsSync(userDir)) fs.mkdirSync(userDir);
-
-    res.cookie('username', username);
-    res.status(200).send('Signup successful!');
+  fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
+  res.json({ message: "Signup successful!" });
 });
 
-// Login endpoint
-app.post('/login', (req, res) => {
-    const { username, password } = req.body;
-    const users = loadUsers();
-    if (!users[username]) return res.status(400).send('User not found!');
-    if (!bcrypt.compareSync(password, users[username].password)) return res.status(400).send('Wrong password!');
+// 🧠 Login route
+app.post("/login", (req, res) => {
+  const { username, password } = req.body;
 
-    res.cookie('username', username);
-    res.status(200).send('Login successful!');
+  const users = JSON.parse(fs.readFileSync(usersFile, "utf8"));
+  const user = users[username];
+
+  if (!user || !bcrypt.compareSync(password, user.password)) {
+    return res.status(401).json({ message: "Invalid username or password" });
+  }
+
+  res.json({ message: "Login successful!" });
 });
 
-// File upload setup
-const storage = multer.diskStorage({
-    destination: (req, file, cb) => {
-        const userDir = path.join(sitesDir, req.user);
-        cb(null, userDir);
-    },
-    filename: (req, file, cb) => {
-        cb(null, file.originalname);
-    }
-});
-const upload = multer({ storage });
-
-// Upload HTML endpoint
-app.post('/upload', auth, upload.single('htmlFile'), (req, res) => {
-    res.status(200).send(`Site uploaded! Access it at /sites/${req.user}/${req.file.originalname}`);
+// ✅ Root route
+app.get("/", (req, res) => {
+  res.send("Server is running correctly 🚀");
 });
 
-// Serve user sites
-app.use('/sites', express.static(sitesDir));
-
-// Start server
-app.listen(PORT, () => console.log(`Server running at http://localhost:${PORT}`));
+// Start the server
+app.listen(PORT, () => {
+  console.log(`✅ Server running on port ${PORT}`);
+});
